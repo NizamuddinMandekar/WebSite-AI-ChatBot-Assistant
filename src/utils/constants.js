@@ -36,7 +36,7 @@ export const BOT_CONFIG = {
   fullName: 'Integrated Response Assistant',
   organization: 'Maha Jal Samadhan',
   department: 'WSSD Maharashtra',
-  defaultModel: 'llama2'
+  defaultModel: 'llama2:latest'
 };
 
 export const API_ENDPOINTS = {

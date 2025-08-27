@@ -1,4 +1,3 @@
-# rag_services.py - Fixed version with improved knowledge base retrieval
 import tempfile
 import os
 import time
@@ -12,12 +11,16 @@ from langchain_community.llms import Ollama
 from langchain_community.retrievers import TFIDFRetriever
 from langchain.prompts import PromptTemplate
 from langchain.globals import set_verbose
-from langchain.callbacks.base import BaseCallbackHandler
 from config import STRICT_KB_ONLY, SUPPORTED_LANGUAGES
 import threading
-from concurrent.futures import ThreadPoolExecutor, TimeoutError
 
-# Removed TTS dependency - now hardcoded to False for text-only mode
+# ✅ Ensure requests import always available
+try:
+    import requests
+except ImportError:
+    requests = None
+
+# Removed TTS dependency
 TTS_AVAILABLE = False
 
 # Language mappings and templates
@@ -567,7 +570,7 @@ def query_all_schemes_optimized(rag_chain, target_language='en'):
 def get_model_options():
     """Return available Ollama models with their characteristics."""
     return {
-        "llama2": {
+        "llama2:latest": {
             "name": "BharatGPT 3B Indic (Recommended)", 
             "description": "Best for Indian languages including Hindi, Marathi, and English."
         },
@@ -581,22 +584,23 @@ def get_model_options():
         }
     }
 
-def check_ollama_connection(base_url="http://localhost:11434", model="llama2"):
+def check_ollama_connection(base_url="http://localhost:11434", model="llama2:latest"):
     """Fast connection check with timeout"""
+    if not requests:
+        return False, "Python 'requests' module is missing. Run: pip install requests"
     try:
-        import requests
-        response = requests.get(f"{base_url}/api/tags", timeout=5)  # Increased timeout
+        response = requests.get(f"{base_url}/api/tags", timeout=5)
         if response.status_code == 200:
             models = response.json().get('models', [])
             model_names = [m['name'] for m in models]
             if model in model_names:
                 return True, "Connected and model available"
             else:
-                available_models = ", ".join(model_names[:3])  # Show first 3 models
-                return False, f"Model '{model}' not found. Available: {available_models}"
+                available = ", ".join(model_names[:3]) if model_names else "None"
+                return False, f"Model '{model}' not found. Available: {available}"
         else:
             return False, f"Server error: {response.status_code}"
     except requests.exceptions.ConnectionError:
         return False, "Connection failed - Ollama server not running"
     except Exception as e:
-        return False, f"Error: {str(e)[:50]}..."
+        return False, f"Error: {str(e)[:80]}..."

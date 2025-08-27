@@ -3,18 +3,10 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, field_validator
 from typing import Optional
-import time
-import json
-import hashlib
-import os
-import logging
-import glob
+import time, json, hashlib, os, logging, glob, asyncio, traceback, re
 from contextlib import asynccontextmanager
-import asyncio
-import traceback
-import re
 
-# Import with error handling
+# Import with strong error handling
 try:
     from rag_services import (
         build_rag_chain_with_model_choice, 
@@ -30,17 +22,24 @@ try:
         RATE_LIMIT_SECONDS,
         print_config
     )
-except ImportError as e:
-    print(f"⚠️ Error importing modules: {e}")
-    print("Please ensure rag_services.py and config.py are in the same directory as this file.")
-    # Set default values as fallback
+except Exception as e:
+    print("❌ Critical import error in fastapp.py:")
+    traceback.print_exc()
+
+    # Save error string so it's visible later
+    import_error_message = str(e)
+
+    # Fallbacks so server still runs
     OLLAMA_BASE_URL = "http://localhost:11434"
-    OLLAMA_MODEL = "llama2"
+    OLLAMA_MODEL = "llama2:latest"
     UPLOAD_DIR = "uploaded_files"
     RATE_LIMIT_SECONDS = 2
-    
+
     def print_config():
-        print("Using fallback configuration due to import error")
+        print("⚠️ Using fallback config due to import error")
+
+    def check_ollama_connection(base_url=OLLAMA_BASE_URL, model=OLLAMA_MODEL):
+        return False, f"Ollama check unavailable (import error: {import_error_message})"
 
 # Setup logging
 logging.basicConfig(
@@ -51,7 +50,7 @@ logger = logging.getLogger(__name__)
 
 class QueryRequest(BaseModel):
     input_text: str
-    model: str = "llama2"
+    model: str = "llama2:latest"
     enhanced_mode: bool = True
     session_id: Optional[str] = None
     language: str = "en"  # Added language parameter
