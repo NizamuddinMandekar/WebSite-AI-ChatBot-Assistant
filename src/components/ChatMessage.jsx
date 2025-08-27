@@ -20,7 +20,7 @@ const ChatMessage = ({ message, onQuestionClick }) => {
         {message.isBot && message.avatar && (
           <div className="flex items-center space-x-2 mb-2">
             <div className="w-6 h-6 bg-orange-500 rounded-full flex items-center justify-center">
-              <span className="text-white text-xs font-bold">iRA</span>
+              <span className="text-white text-xs font-bold">WSSD AI-Assistant</span>
             </div>
           </div>
         )}

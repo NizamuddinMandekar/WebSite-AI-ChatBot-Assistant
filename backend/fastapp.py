@@ -35,7 +35,7 @@ except ImportError as e:
     print("Please ensure rag_services.py and config.py are in the same directory as this file.")
     # Set default values as fallback
     OLLAMA_BASE_URL = "http://localhost:11434"
-    OLLAMA_MODEL = "llama3.1:8b"
+    OLLAMA_MODEL = "llama2"
     UPLOAD_DIR = "uploaded_files"
     RATE_LIMIT_SECONDS = 2
     
@@ -51,7 +51,7 @@ logger = logging.getLogger(__name__)
 
 class QueryRequest(BaseModel):
     input_text: str
-    model: str = "llama3.1:8b"
+    model: str = "llama2"
     enhanced_mode: bool = True
     session_id: Optional[str] = None
     language: str = "en"  # Added language parameter
@@ -91,7 +91,7 @@ def generate_session_id() -> str:
     """Generate a unique session ID"""
     import random
     adjectives = ["sharp", "sleepy", "fluffy", "dazzling", "crazy", "bold", "happy", "silly"]
-    animals = ["lion", "swan", "tiger", "elephant", "zebra", "giraffe", "panda", "koala"]
+    animals = ["lion", "swan", "tiger", "elephant", "zebra", "gWSSD AI-Assistantffe", "panda", "koala"]
     return f"{random.choice(adjectives)}_{random.choice(animals)}_{os.urandom(2).hex()}_{int(time.time())}"
 
 def generate_model_key(model: str, pdf_name: str, txt_name: str, language: str = "en") -> str:

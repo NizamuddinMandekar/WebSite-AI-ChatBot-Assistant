@@ -18,7 +18,7 @@ const ChatBot = () => {
 
   const translations = {
     en: {
-      greeting: "Hi, I am iRA, Your Virtual Assistant.",
+      greeting: "Hi, I am WSSD AI-Assistant, Your Virtual Assistant.",
       helpText: "How can I help you today?",
       questionsTitle: "Questions you can ask me:",
       placeholder: "Ask your query here",
@@ -34,7 +34,7 @@ const ChatBot = () => {
       ]
     },
     hi: {
-      greeting: "नमस्ते, मैं iRA हूँ, आपका वर्चुअल असिस्टेंट।",
+      greeting: "नमस्ते, मैं WSSD AI-Assistant हूँ, आपका वर्चुअल असिस्टेंट।",
       helpText: "आज मैं आपकी कैसे मदद कर सकता हूँ?",
       questionsTitle: "आप मुझसे ये प्रश्न पूछ सकते हैं:",
       placeholder: "अपना प्रश्न यहाँ लिखें",
@@ -50,7 +50,7 @@ const ChatBot = () => {
       ]
     },
     mr: {
-      greeting: "नमस्कार, मी iRA आहे, तुमचा व्हर्च्युअल असिस्टंट।",
+      greeting: "नमस्कार, मी WSSD AI-Assistant आहे, तुमचा व्हर्च्युअल असिस्टंट।",
       helpText: "आज मी तुमची कशी मदत करू शकतो?",
       questionsTitle: "तुम्ही मला हे प्रश्न विचारू शकता:",
       placeholder: "तुमचा प्रश्न इथे लिहा",
@@ -116,7 +116,7 @@ const ChatBot = () => {
         },
         body: JSON.stringify({
           input_text: messageText,
-          model: "llama3.1:8b",
+          model: "llama2",
           enhanced_mode: true,
           session_id: `session_${Date.now()}`,
           language: language
@@ -192,7 +192,7 @@ const ChatBot = () => {
           <div className="absolute bottom-16 right-0 bg-white p-2 rounded-lg shadow-lg min-w-48 border">
             <div className="flex items-center space-x-2">
               <div className="w-8 h-8 bg-orange-500 rounded-full flex items-center justify-center">
-                <span className="text-white text-sm font-bold">iRA</span>
+                <span className="text-white text-sm font-bold">WSSD AI-Assistant</span>
               </div>
               <div>
                 <p className="text-sm font-medium text-gray-800">
@@ -215,10 +215,10 @@ const ChatBot = () => {
             <div className="flex items-center justify-between">
               <div className="flex items-center space-x-3">
                 <div className="w-10 h-10 bg-orange-300 rounded-full flex items-center justify-center">
-                  <span className="text-orange-800 text-sm font-bold">iRA</span>
+                  <span className="text-orange-800 text-sm font-bold">WSSD AI-Assistant</span>
                 </div>
                 <div>
-                  <h3 className="text-white font-semibold">iRA</h3>
+                  <h3 className="text-white font-semibold">WSSD AI-Assistant</h3>
                   <p className="text-orange-100 text-xs">A Virtual Assistant</p>
                 </div>
               </div>

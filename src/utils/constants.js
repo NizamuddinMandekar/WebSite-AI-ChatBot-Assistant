@@ -32,11 +32,11 @@ export const DEFAULT_QUESTIONS = {
 };
 
 export const BOT_CONFIG = {
-  name: 'iRA',
+  name: 'WSSD AI-Assistant',
   fullName: 'Integrated Response Assistant',
   organization: 'Maha Jal Samadhan',
   department: 'WSSD Maharashtra',
-  defaultModel: 'llama3.1:8b'
+  defaultModel: 'llama2'
 };
 
 export const API_ENDPOINTS = {

@@ -567,7 +567,7 @@ def query_all_schemes_optimized(rag_chain, target_language='en'):
 def get_model_options():
     """Return available Ollama models with their characteristics."""
     return {
-        "llama3.1:8b": {
+        "llama2": {
             "name": "BharatGPT 3B Indic (Recommended)", 
             "description": "Best for Indian languages including Hindi, Marathi, and English."
         },
@@ -581,7 +581,7 @@ def get_model_options():
         }
     }
 
-def check_ollama_connection(base_url="http://localhost:11434", model="llama3.1:8b"):
+def check_ollama_connection(base_url="http://localhost:11434", model="llama2"):
     """Fast connection check with timeout"""
     try:
         import requests
