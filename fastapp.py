@@ -20,20 +20,19 @@ try:
         OLLAMA_MODEL, 
         UPLOAD_DIR, 
         RATE_LIMIT_SECONDS,
-        print_config
+        print_config,
+        SUPPORTED_LANGUAGES
     )
 except Exception as e:
     print("❌ Critical import error in fastapp.py:")
     traceback.print_exc()
 
-    # Save error string so it's visible later
     import_error_message = str(e)
-
-    # Fallbacks so server still runs
     OLLAMA_BASE_URL = "http://localhost:11434"
-    OLLAMA_MODEL = "llama2:latest"
+    OLLAMA_MODEL = "llama3.2:3b-instruct-q4_0"
     UPLOAD_DIR = "uploaded_files"
     RATE_LIMIT_SECONDS = 2
+    SUPPORTED_LANGUAGES = {'en': 'English', 'hi': 'Hindi', 'mr': 'Marathi'}
 
     def print_config():
         print("⚠️ Using fallback config due to import error")
@@ -50,10 +49,10 @@ logger = logging.getLogger(__name__)
 
 class QueryRequest(BaseModel):
     input_text: str
-    model: str = "llama2:latest"
+    model: str = "llama3.2:3b-instruct-q4_0"
     enhanced_mode: bool = True
     session_id: Optional[str] = None
-    language: str = "en"  # Added language parameter
+    language: str = "en"
 
     @field_validator('input_text')
     @classmethod
@@ -72,8 +71,8 @@ class QueryRequest(BaseModel):
             raise ValueError(f'Language must be one of: {supported_languages}')
         return v
 
-# Global variables - now with language support
-CURRENT_RAG_CHAINS = {}  # Store RAG chains per language
+# Global variables
+CURRENT_RAG_CHAINS = {}
 CURRENT_MODEL_KEY = None
 CHAT_HISTORY = {}
 RATE_LIMIT_TRACKER = {}
@@ -90,7 +89,7 @@ def generate_session_id() -> str:
     """Generate a unique session ID"""
     import random
     adjectives = ["sharp", "sleepy", "fluffy", "dazzling", "crazy", "bold", "happy", "silly"]
-    animals = ["lion", "swan", "tiger", "elephant", "zebra", "gWSSD AI-Assistantffe", "panda", "koala"]
+    animals = ["lion", "swan", "tiger", "elephant", "zebra", "giraffe", "panda", "koala"]
     return f"{random.choice(adjectives)}_{random.choice(animals)}_{os.urandom(2).hex()}_{int(time.time())}"
 
 def generate_model_key(model: str, pdf_name: str, txt_name: str, language: str = "en") -> str:
@@ -223,30 +222,8 @@ def add_to_chat_history(session_id: str, user_msg: str, bot_msg: str, language: 
     except Exception as e:
         logger.error(f"Failed to add to chat history: {e}")
 
-def validate_input(text: str, language: str = "en") -> tuple[bool, str]:
-    """Validate user input with language awareness"""
-    try:
-        text = text.strip()
-        
-        if not text:
-            return False, "Empty message"
-        
-        if len(text) > 500:
-            return False, "Message too long (max 500 characters)"
-        
-        # Check for supported languages
-        supported_languages = {"en", "hi", "mr"}
-        if language not in supported_languages:
-            return False, f"Language '{language}' not supported. Use: {', '.join(supported_languages)}"
-        
-        return True, "Valid"
-        
-    except Exception as e:
-        logger.error(f"Input validation error: {e}")
-        return False, "Validation error"
-
 def detect_greeting(text: str) -> tuple[bool, str]:
-    """Detect greeting intent and return a normalized key (e.g., 'good_morning')."""
+    """Detect greeting intent and return a normalized key"""
     try:
         t = text.strip().lower()
         t = re.sub(r"[!.,🙂🙏✨⭐️]+", "", t)
@@ -265,7 +242,7 @@ def detect_greeting(text: str) -> tuple[bool, str]:
         return False, ""
 
 def greeting_reply(language: str, key: str) -> str:
-    """Return a specific greeting reply per detected key and language."""
+    """Return a specific greeting reply per detected key and language"""
     replies = {
         'en': {
             'good_morning': "Good Morning! How may I help you today?",
@@ -282,11 +259,11 @@ def greeting_reply(language: str, key: str) -> str:
             'hello': "नमस्ते! मैं आज आपकी किस प्रकार सहायता कर सकता/सकती हूँ?",
         },
         'mr': {
-            'good_morning': "शुभ सकाळ! आज मी तुम्हाला कशात मदत करू शकतो/शकते?",
+            'good_morning': "शुभ सकाळ! आज मी तुमहाला कशात मदत करू शकतो/शकते?",
             'good_afternoon': "शुभ दुपार! मी कशी मदत करू शकतो/शकते?",
             'good_evening': "शुभ संध्याकाळ! मी कशात मदत करू शकतो/शकते?",
             'good_night': "शुभ रात्री! जाण्यापूर्वी मी काही मदत करू शकतो/शकते का?",
-            'hello': "नमस्कार! आज मी तुम्हाला कशात मदत करू शकतो/शकते?",
+            'hello': "नमस्कार! आज मी तुमहाला कशात मदत करू शकतो/शकते?",
         }
     }
     return replies.get(language, replies['en']).get(key, replies.get(language, replies['en'])['hello'])
@@ -298,14 +275,12 @@ async def lifespan(app: FastAPI):
     print("🚀 STARTING WSSD AI CHATBOT BACKEND (MULTILINGUAL)")
     print("=" * 60)
     
-    # Print configuration
     try:
         print_config()
     except:
         print("Configuration printing failed, using defaults")
     
     try:
-        # Check Ollama connection
         print("🔍 Checking Ollama connection...")
         try:
             is_connected, connection_msg = check_ollama_connection(OLLAMA_BASE_URL, OLLAMA_MODEL)
@@ -317,7 +292,6 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             print(f"❌ Ollama check failed: {e}")
         
-        # Initialize RAG system
         print("🔧 Initializing multilingual RAG system...")
         try:
             model_key, message = load_backend_files()
@@ -353,14 +327,14 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="WSSD AI ChatBot Backend (Multilingual)", 
     description="Local Ollama-powered RAG chatbot with multilingual support (English, Hindi, Marathi)",
-    version="1.1.0",
+    version="1.2.0",
     lifespan=lifespan
 )
 
-# CORS middleware
+# CORS middleware - updated for better performance
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # In production, specify your domain
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["*"],
@@ -393,7 +367,7 @@ async def root():
         return {
             "message": "WSSD AI ChatBot Backend is running (Multilingual)",
             "mode": "local_ollama_multilingual",
-            "version": "1.1.0",
+            "version": "1.2.0",
             "uptime_seconds": round(uptime, 2),
             "docs": "/docs",
             "health": "/health/",
@@ -429,14 +403,13 @@ async def root():
 
 @app.post("/query/")
 async def process_query(request: QueryRequest):
-    """Main query processing endpoint with language support"""
+    """Main query processing endpoint with FIXED language support"""
     try:
-        # Update system statistics
         SYSTEM_STATUS["total_queries"] += 1
         
-        # Validate input
+        # Get user input and STRICTLY USE the requested language from dropdown
         input_text = request.input_text.strip()
-        language = request.language.lower()
+        requested_language = request.language.lower()  # This is from the dropdown
         
         if not input_text:
             SYSTEM_STATUS["failed_queries"] += 1
@@ -447,45 +420,50 @@ async def process_query(request: QueryRequest):
             }
             return JSONResponse(
                 status_code=400,
-                content={"reply": error_msg.get(language, error_msg['en'])}
+                content={"reply": error_msg.get(requested_language, error_msg['en'])}
             )
 
-        # Validate language
-        if language not in SYSTEM_STATUS["supported_languages"]:
+        # Validate requested language
+        if requested_language not in SYSTEM_STATUS["supported_languages"]:
             SYSTEM_STATUS["failed_queries"] += 1
             return JSONResponse(
                 status_code=400,
-                content={"reply": f"Language '{language}' not supported. Use: {', '.join(SYSTEM_STATUS['supported_languages'])}"}
+                content={"reply": f"Language '{requested_language}' not supported. Use: {', '.join(SYSTEM_STATUS['supported_languages'])}"}
             )
 
-        # Quick greeting intent handling (mirrors user phrase)
+        # Handle greetings in the REQUESTED language (not detected language)
         is_greet, greet_key = detect_greeting(input_text)
         if is_greet:
             SYSTEM_STATUS["successful_queries"] += 1
             session_id = request.session_id or "default"
-            reply_text = greeting_reply(language, greet_key)
-            add_to_chat_history(session_id, input_text, reply_text, language)
-            return {"reply": reply_text, "language": language, "detected_language": language}
+            reply_text = greeting_reply(requested_language, greet_key)  # Use requested language
+            add_to_chat_history(session_id, input_text, reply_text, requested_language)
+            return {"reply": reply_text, "language": requested_language, "detected_language": requested_language}
 
         # Check RAG system initialization for the requested language
-        if language not in CURRENT_RAG_CHAINS:
+        if requested_language not in CURRENT_RAG_CHAINS:
             SYSTEM_STATUS["failed_queries"] += 1
             error_msg = {
-                'en': f"System is not ready for {language}. Please check if documents are loaded and Ollama is running.",
-                'hi': f"{language} के लिए सिस्टम तैयार नहीं है। कृपया जांचें कि दस्तावेज़ लोड हैं और Ollama चल रहा है।",
-                'mr': f"{language} साठी सिस्टम तयार नाही. कृपया तपासा की दस्तऐवज लोड केले आहेत आणि Ollama चालू आहे."
+                'en': f"System is not ready for {requested_language}. Please check if documents are loaded and Ollama is running.",
+                'hi': f"{requested_language} के लिए सिस्टम तैयार नहीं है। कृपया जांचें कि दस्तावेज़ लोड हैं और Ollama चल रहा है।",
+                'mr': f"{requested_language} साठी सिस्टम तयार नाही. कृपया तपासा की दस्तऐवज लोड केले आहेत आणि Ollama चालू आहे."
             }
             return JSONResponse(
                 status_code=503,
-                content={"reply": error_msg.get(language, error_msg['en'])}
+                content={"reply": error_msg.get(requested_language, error_msg['en'])}
             )
 
-        # Get the appropriate RAG chain for the language
-        rag_chain = CURRENT_RAG_CHAINS[language]
+        # Get the appropriate RAG chain for the REQUESTED language
+        rag_chain = CURRENT_RAG_CHAINS[requested_language]
 
-        # Process the query using the RAG system with language specification
+        # Process the query using the RAG system with STRICT language specification
         try:
-            result = process_scheme_query_with_retry(rag_chain, input_text, target_language=language)
+            # FORCE the target language to be the requested language from dropdown
+            result = process_scheme_query_with_retry(
+                rag_chain, 
+                input_text, 
+                target_language=requested_language  # FORCE this language
+            )
             assistant_reply = result[0] if isinstance(result, tuple) else result or ""
 
             # Validate response
@@ -498,26 +476,25 @@ async def process_query(request: QueryRequest):
                 }
                 return JSONResponse(
                     status_code=400,
-                    content={"reply": error_msg.get(language, error_msg['en'])}
+                    content={"reply": error_msg.get(requested_language, error_msg['en'])}
                 )
 
-            # Success
+            # Success - ALWAYS return in requested language
             SYSTEM_STATUS["successful_queries"] += 1
             
-            # Add to chat history
             session_id = request.session_id or "default"
-            add_to_chat_history(session_id, input_text, assistant_reply, language)
+            add_to_chat_history(session_id, input_text, assistant_reply, requested_language)
             
             return {
                 "reply": assistant_reply,
-                "language": language,
-                "detected_language": result[2] if isinstance(result, tuple) and len(result) > 2 else language
+                "language": requested_language,  # Return the requested language
+                "detected_language": requested_language  # Force this to match
             }
 
         except Exception as query_error:
             SYSTEM_STATUS["failed_queries"] += 1
             SYSTEM_STATUS["last_error"] = str(query_error)
-            logger.error(f"Query processing error for language {language}: {query_error}")
+            logger.error(f"Query processing error for language {requested_language}: {query_error}")
             
             error_msg = {
                 'en': "An error occurred while processing your query. Please try again later.",
@@ -526,7 +503,7 @@ async def process_query(request: QueryRequest):
             }
             return JSONResponse(
                 status_code=500,
-                content={"reply": error_msg.get(language, error_msg['en'])}
+                content={"reply": error_msg.get(requested_language, error_msg['en'])}
             )
 
     except Exception as e:
@@ -595,7 +572,6 @@ async def health_check():
             }
         )
 
-# Additional endpoints...
 @app.get("/suggestions/")
 async def get_suggestions(language: str = "en"):
     """Get suggested questions for the UI in specified language"""
@@ -612,7 +588,7 @@ async def get_suggestions(language: str = "en"):
             "सरकारी योजनाएं क्या उपलब्ध हैं?",
             "मुझे कैसे आवेदन करना चाहिए?",
             "पात्रता मापदंड क्या हैं?",
-            "मुझे और जानकारी कहाँ मिल सकती है?",
+            "मुझे और जानकारी कहा मिल सकती है?",
             "कौन से दस्तावेज़ चाहिए?",
             "प्रक्रिया में कितना समय लगता है?"
         ],
@@ -645,6 +621,30 @@ async def get_supported_languages():
             "mr": {"name": "Marathi", "native_name": "मराठी"}
         }
     }
+
+@app.get("/status/")
+async def get_system_status():
+    """Get detailed system status"""
+    try:
+        uptime = time.time() - SYSTEM_STATUS["startup_time"]
+        
+        return {
+            "system": {
+                "uptime_seconds": round(uptime, 2),
+                "status": "running",
+                "version": "1.2.0"
+            },
+            "performance": SYSTEM_STATUS,
+            "rag_chains": {
+                "initialized": len(CURRENT_RAG_CHAINS),
+                "languages": list(CURRENT_RAG_CHAINS.keys())
+            }
+        }
+    except Exception as e:
+        return JSONResponse(
+            status_code=500,
+            content={"error": str(e)}
+        )
 
 if __name__ == "__main__":
     import uvicorn

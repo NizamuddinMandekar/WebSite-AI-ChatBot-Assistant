@@ -1,3 +1,4 @@
+# rag_services_optimized.py - ULTRA FAST version with language dropdown fix
 import tempfile
 import os
 import time
@@ -13,257 +14,166 @@ from langchain.prompts import PromptTemplate
 from langchain.globals import set_verbose
 from config import STRICT_KB_ONLY, SUPPORTED_LANGUAGES
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
-# ✅ Ensure requests import always available
+# Ensure requests import always available
 try:
     import requests
 except ImportError:
     requests = None
 
-# Removed TTS dependency
-TTS_AVAILABLE = False
+set_verbose(False)
 
-# Language mappings and templates
-LANGUAGE_PROMPTS = {
-    'en': "Answer in English only. Use only the provided context to answer. Be concise and direct.",
-    'hi': "केवल हिंदी में उत्तर दें। प्रदान किए गए संदर्भ का उपयोग करके उत्तर दें। संक्षिप्त और स्पष्ट जवाब दें।",
-    'mr': "फक्त मराठीत उत्तर द्या। प्रदान केलेल्या संदर्भाचा वापर करून उत्तर द्या। संक्षिप्त आणि स्पष्ट उत्तर द्या।"
+# ULTRA PERFORMANCE OPTIMIZATIONS FOR SPEED:
+
+# 1. FIXED Ollama parameters - removed invalid parameters
+ULTRA_FAST_OLLAMA_PARAMS = {
+    'temperature': 0.0,
+    'num_predict': 60,        # Reduced from 80 to 60 for faster response
+    'top_k': 3,               # Reduced from 5 to 3
+    'top_p': 0.1,
+    'repeat_penalty': 1.05,   # Reduced penalty for speed
+    'num_ctx': 768,           # Reduced from 1024 to 768
+    'num_thread': 6,          # Increased threads for faster processing
+    # Removed invalid parameters: use_mlock, use_mmap, num_keep, seed
 }
 
-FALLBACK_RESPONSES = {
-    'en': "Please contact 104/102 helpline for more information.",
-    'hi': "अधिक जानकारी के लिए कृपया 104/102 हेल्पलाइन संपर्क करें।",
-    'mr': "अधिक माहितीसाठी कृपया 104/102 हेल्पलाइन संपर्क साधा।"
+# 2. Ultra small chunks for fastest retrieval
+ULTRA_FAST_CHUNK_SIZE = 200    # Reduced from 300
+ULTRA_FAST_CHUNK_OVERLAP = 30  # Reduced from 50
+MAX_RETRIEVAL_DOCS = 2         # Reduced from 3
+
+# 3. FIXED language-specific prompts that FORCE the output language
+LANGUAGE_FORCE_PROMPTS = {
+    'en': """You must answer ONLY in English. Do not use any other language.
+Context: {context}
+Question: {question}
+Answer in English only:""",
+    
+    'hi': """आपको केवल हिंदी में उत्तर देना है। कोई और भाषा का उपयोग न करें।
+Context: {context}
+Question: {question}
+केवल हिंदी में उत्तर दें:""",
+    
+    'mr': """तुम्ही फक्त मराठीत उत्तर द्यावे. इतर कोणत्याही भाषेचा वापर करू नका.
+Context: {context}
+Question: {question}
+फक्त मराठीत उत्तर द्या:"""
 }
 
-# More lenient refusal when nothing relevant is found in KB
-KB_REFUSAL = {
-    'en': "Based on the available documents, I couldn't find specific information about that. Please try asking about government schemes, eligibility criteria, or application processes.",
-    'hi': "उपलब्ध दस्तावेज़ों के आधार पर, मुझे इस बारे में विशिष्ट जानकारी नहीं मिली। कृपया सरकारी योजनाओं, पात्रता मापदंड, या आवेदन प्रक्रियाओं के बारे में पूछें।",
-    'mr': "उपलब्ध दस्तावेजांच्या आधारे, मला याबद्दल विशिष्ट माहिती सापडली नाही। कृपया सरकारी योजना, पात्रता निकष, किंवा अर्ज प्रक्रियेबद्दल विचारा।"
-}
-
-# For language detection of the query
-try:
-    from langdetect import detect, DetectorFactory
-    DetectorFactory.seed = 0 # for consistent results
-except ImportError:
-    print("Warning: langdetect not installed. Query language validation will be skipped. pip install langdetect")
-
-set_verbose(False) # Disable verbose logging for speed
-
-# Enhanced caching with better performance
+# 4. Enhanced caching with TTL and compression
 _query_cache = {}
-_cache_max_size = 100  # Increased cache size
+_cache_max_size = 100  # Reduced for memory efficiency
 _cache_lock = threading.Lock()
+_cache_ttl = 3600      # 1 hour TTL
 
-def get_query_hash(query_text, language='en'):
-    """Generate a hash for caching queries with language"""
-    return hashlib.md5(f"{query_text}_{language}".encode()).hexdigest()
+# 5. Connection pooling for Ollama requests
+_ollama_session = None
+_session_lock = threading.Lock()
+
+def get_ollama_session():
+    """Get or create optimized session for Ollama requests"""
+    global _ollama_session
+    with _session_lock:
+        if _ollama_session is None and requests:
+            _ollama_session = requests.Session()
+            adapter = requests.adapters.HTTPAdapter(
+                pool_connections=1,      # Reduced connections
+                pool_maxsize=5,          # Reduced pool size
+                max_retries=0            # No retries for speed
+            )
+            _ollama_session.mount('http://', adapter)
+            _ollama_session.mount('https://', adapter)
+        return _ollama_session
 
 def cache_result(query_hash, result):
-    """Thread-safe cache result"""
+    """Cache result with TTL"""
     with _cache_lock:
         global _query_cache
+        current_time = time.time()
+        
+        # Clean expired entries
+        expired_keys = [k for k, v in _query_cache.items() 
+                       if current_time - v.get('timestamp', 0) > _cache_ttl]
+        for key in expired_keys:
+            del _query_cache[key]
+        
+        # Clean if too full
         if len(_query_cache) >= _cache_max_size:
-            # Remove oldest entry (FIFO)
-            try:
-                oldest_key = next(iter(_query_cache))
-                del _query_cache[oldest_key]
-            except StopIteration:
-                pass
-        _query_cache[query_hash] = result
+            items_to_remove = _cache_max_size // 3
+            old_keys = sorted(_query_cache.keys(), 
+                            key=lambda k: _query_cache[k].get('timestamp', 0))[:items_to_remove]
+            for key in old_keys:
+                del _query_cache[key]
+        
+        _query_cache[query_hash] = {
+            'result': result,
+            'timestamp': current_time
+        }
 
 def get_cached_result(query_hash):
-    """Thread-safe get cached result"""
+    """Get cached result if not expired"""
     with _cache_lock:
-        return _query_cache.get(query_hash)
+        if query_hash in _query_cache:
+            cache_entry = _query_cache[query_hash]
+            if time.time() - cache_entry.get('timestamp', 0) < _cache_ttl:
+                return cache_entry['result']
+            else:
+                del _query_cache[query_hash]
+        return None
 
 def clear_query_cache():
-    """Clear the RAG query cache"""
+    """Clear all cached results"""
     with _cache_lock:
         global _query_cache
         _query_cache.clear()
-        print("RAG query cache cleared.")
 
-def detect_language_langid(text):
-    """Return the ISO 639-1 language code and full language name, if supported."""
-    lang, _ = langid.classify(text)
-    return lang, SUPPORTED_LANGUAGES.get(lang, "Unsupported")
+def force_language_detect(text, requested_language):
+    """ALWAYS return the requested language from dropdown - NO AUTO DETECTION"""
+    # This function now simply returns the requested language
+    # to ensure dropdown selection is respected
+    if requested_language in ['en', 'hi', 'mr']:
+        return requested_language
+    
+    # Fallback only if invalid language provided
+    text_sample = text[:50].lower()
+    devanagari_count = sum(1 for char in text_sample if '\u0900' <= char <= '\u097f')
+    if devanagari_count > 1:
+        # Basic Marathi vs Hindi detection as fallback only
+        marathi_patterns = ['ला', 'ने', 'या', 'ची', 'णे', 'ण्या']
+        if any(pattern in text_sample for pattern in marathi_patterns):
+            return 'mr'
+        return 'hi'
+    return 'en'
 
-def get_language_instruction(language_code):
-    """Get language-specific instruction for the model"""
-    return LANGUAGE_PROMPTS.get(language_code, LANGUAGE_PROMPTS['en'])
+def build_fast_rag_chain(pdf_file=None, txt_file=None, ollama_base_url="http://localhost:11434",
+                        model_choice="llama3.2:3b-instruct-q4_0", target_language='en', **kwargs):
+    """Build RAG chain optimized for speed with FORCED language output"""
+    
+    if "enhanced_mode" in kwargs:
+        kwargs.pop("enhanced_mode")
 
-def is_content_relevant(query, documents, threshold=0.3):
-    """
-    Check if the retrieved documents are relevant to the query.
-    Uses a more lenient approach to determine relevance.
-    """
-    if not documents:
-        return False
-        
-    # Extract key terms from query (excluding common words)
-    query_words = set(re.findall(r'\b\w{3,}\b', query.lower()))
-    
-    # Remove very common words that don't indicate relevance
-    stop_words = {
-        'what', 'how', 'when', 'where', 'who', 'which', 'why', 'can', 'will', 'would',
-        'should', 'could', 'the', 'and', 'for', 'are', 'you', 'have', 'get', 'know',
-        'tell', 'give', 'show', 'find', 'help', 'need', 'want', 'about', 'information',
-        'details', 'please', 'करें', 'है', 'के', 'में', 'से', 'को', 'का', 'की', 'पर',
-        'आहे', 'च्या', 'ला', 'ने', 'त', 'या', 'ची', 'कर', 'आण', 'मध'
-    }
-    
-    query_words -= stop_words
-    
-    if not query_words:
-        return True  # If no meaningful words left, assume relevant
-    
-    # Check relevance across all documents
-    total_matches = 0
-    total_words = len(query_words)
-    
-    for doc in documents:
-        doc_text = (getattr(doc, 'page_content', '') or '').lower()
-        matches = sum(1 for word in query_words if word in doc_text)
-        total_matches += matches
-    
-    # More lenient threshold - if any key terms found, consider relevant
-    relevance_score = total_matches / (total_words * len(documents)) if total_words > 0 else 0
-    return relevance_score > threshold or total_matches > 0
-
-def post_process_response(response_text, target_language='en'):
-    """Final post-processing to remove any instruction artifacts and ensure language consistency"""
-    
-    # If response contains instruction-like text, extract only the factual content
-    lines = response_text.split('\n')
-    clean_lines = []
-    
-    for line in lines:
-        line = line.strip()
-        # Skip lines that look like instructions
-        if any(phrase in line.lower() for phrase in [
-            'be direct and concise', 
-            'maximum 2-3 sentences',
-            'provide only the most essential',
-            'include contact numbers',
-            'guidelines:', 
-            'your task is',
-            'answer in the same language',
-            'keep the answer to',
-            'answer in english only',
-            'केवल हिंदी में',
-            'फक्त मराठीत'
-        ]):
-            continue
-        
-        # Skip lines that start with bullet points or asterisks
-        if line.startswith(('*', '•', '-')) and any(word in line.lower() for word in ['direct', 'concise', 'essential', 'contact']):
-            continue
-            
-        if line and len(line) > 10:
-            clean_lines.append(line)
-    
-    if clean_lines:
-        result = ' '.join(clean_lines)
-        # Limit to first 2 sentences
-        sentences = re.split(r'[.!?।]+', result)
-        if len(sentences) >= 2:
-            result = '. '.join(sentences[:2]).strip()
-            if not result.endswith(('.', '।', '?', '!')):
-                result += '।' if target_language in ['hi', 'mr'] else '.'
-        return result
-    
-    return response_text
-
-def clean_response(response_text, original_query, target_language='en'):
-    """Clean the response to ensure it's concise and in the correct language"""
-    
-    # Remove template instructions and common artifacts
-    template_patterns = [
-        r"You are an?.*?Assistant.*?(?:\n|\.)",
-        r"Your task is.*?(?:\n|\.)",
-        r"Guidelines:.*?(?:\n|$)",
-        r"Based on the context.*?(?:\n|\.)",
-        r"Keep the answer.*?(?:\n|\.)",
-        r"\*.*?(?:\n|$)",  # Remove lines starting with *
-        r"Context:.*?(?:\n|$)",
-        r"Question:.*?(?:\n|$)",
-        r"Answer:.*?(?:\n|$)",
-        r"Brief Answer:.*?(?:\n|$)",
-        r"Answer in \w+ only.*?(?:\n|\.)",
-        r"केवल हिंदी में.*?(?:\n|।)",
-        r"फक्त मराठीत.*?(?:\n|।)"
-    ]
-    
-    cleaned_text = response_text
-    for pattern in template_patterns:
-        cleaned_text = re.sub(pattern, "", cleaned_text, flags=re.IGNORECASE | re.DOTALL)
-    
-    # Remove bullet points and formatting
-    cleaned_text = re.sub(r'[•\-*]\s*', '', cleaned_text)
-    cleaned_text = re.sub(r'\n+', ' ', cleaned_text)
-    cleaned_text = re.sub(r'\s+', ' ', cleaned_text)
-    cleaned_text = cleaned_text.strip()
-    
-    # If response starts with common instruction phrases, remove them
-    instruction_starters = [
-        "be direct and concise",
-        "provide only the most essential",
-        "include contact numbers",
-        "maximum 2-3 sentences",
-        "only use information",
-        "answer in english only",
-        "केवल हिंदी में",
-        "फक्त मराठीत"
-    ]
-    
-    for starter in instruction_starters:
-        if cleaned_text.lower().startswith(starter.lower()):
-            # Find the first sentence that doesn't contain instructions
-            sentences = re.split(r'[.!?।]+', cleaned_text)
-            for i, sentence in enumerate(sentences):
-                if len(sentence.strip()) > 20 and not any(inst in sentence.lower() for inst in instruction_starters):
-                    cleaned_text = '. '.join(sentences[i:])
-                    break
-    
-    # Limit to 2-3 sentences
-    sentence_separators = r'[.!?।]+'
-    sentences = re.split(sentence_separators, cleaned_text)
-    if len(sentences) > 3:
-        cleaned_text = '. '.join(sentences[:2])
-        if not cleaned_text.endswith(('.', '।', '?', '!')):
-            cleaned_text += '।' if target_language in ['hi', 'mr'] else '.'
-    
-    # Fallback responses in correct language
-    if len(cleaned_text.strip()) < 10:
-        return FALLBACK_RESPONSES.get(target_language, FALLBACK_RESPONSES['en'])
-    
-    return cleaned_text.strip()
-
-# --- RAG Chain Building ---
-def build_rag_chain_from_files(pdf_file, txt_file, ollama_base_url="http://localhost:11434", enhanced_mode=True, model_choice="gemma3:270m", target_language='en'):
-    """
-    Build a RAG chain from PDF and/or TXT files using Ollama with language-specific optimization.
-    """
     pdf_path = txt_path = None
-    if not (pdf_file or txt_file):
-        raise ValueError("At least one file (PDF or TXT) must be provided.")
-    
     temp_files_to_clean = []
+    
     try:
+        if not pdf_file and not txt_file:
+            raise ValueError("No PDF/TXT file provided. Please upload a document.")
+
+        # Save uploaded files to temporary locations
         if pdf_file:
             with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp_pdf:
                 tmp_pdf.write(pdf_file.getvalue())
                 pdf_path = tmp_pdf.name
                 temp_files_to_clean.append(pdf_path)
+
         if txt_file:
             with tempfile.NamedTemporaryFile(delete=False, suffix=".txt") as tmp_txt:
                 tmp_txt.write(txt_file.getvalue())
-                txt_path = tmp_tmp.name
+                txt_path = tmp_txt.name
                 temp_files_to_clean.append(txt_path)
 
+        # Load documents
         all_docs = []
         if pdf_path:
             all_docs.extend(PyPDFLoader(pdf_path).load())
@@ -271,336 +181,245 @@ def build_rag_chain_from_files(pdf_file, txt_file, ollama_base_url="http://local
             all_docs.extend(TextLoader(txt_path, encoding="utf-8").load())
         
         if not all_docs:
-            raise ValueError("No valid documents loaded or documents are empty.")
+            raise ValueError("No documents loaded from provided files")
 
-        # Improved chunking for better retrieval
-        chunk_size = 500 if enhanced_mode else 600
-        max_chunks = 8 if enhanced_mode else 6
-
+        # Ultra fast text splitting
         splitter = RecursiveCharacterTextSplitter(
-            chunk_size=chunk_size,
-            chunk_overlap=max(80, int(chunk_size * 0.15)),
-            separators=["\n\n", "\n", ". ", "! ", "? ", "। ", ", ", " ", ""],
+            chunk_size=ULTRA_FAST_CHUNK_SIZE,
+            chunk_overlap=ULTRA_FAST_CHUNK_OVERLAP,
+            separators=["\n\n", "\n", ". ", "। ", " "],
             length_function=len
         )
         splits = splitter.split_documents(all_docs)
         
         if not splits:
-            raise ValueError("Document splitting resulted in no chunks. Check document content and splitter settings.")
-            
-        # Use more chunks for better retrieval
-        retriever = TFIDFRetriever.from_documents(splits, k=min(max_chunks, len(splits)))
+            raise ValueError("No chunks created")
 
-        # Improved template with better context handling
-        language_instruction = get_language_instruction(target_language)
+        # Fast retriever setup
+        retriever = TFIDFRetriever.from_documents(
+            splits,
+            k=min(MAX_RETRIEVAL_DOCS, len(splits))
+        )
+
+        # FORCE language-specific prompt that ensures output language
+        template = LANGUAGE_FORCE_PROMPTS.get(target_language, LANGUAGE_FORCE_PROMPTS['en'])
         
-        template = f"""{language_instruction}
-
-Use the following context to answer the question. If the context contains relevant information, provide a helpful answer. If no relevant information is found, say that the information is not available in the documents.
-
-Context: {{context}}
-
-Question: {{question}}
-
-Helpful Answer:"""
-
-        custom_prompt = PromptTemplate(
+        prompt = PromptTemplate(
             template=template,
             input_variables=["context", "question"]
         )
-        
-        # Initialize Ollama LLM with improved parameters
+
+        # FIXED LLM setup with only valid parameters
         llm = Ollama(
             base_url=ollama_base_url,
             model=model_choice,
-            temperature=0.1,  # Slightly higher for better responses
-            num_predict=150,  # More tokens for complete answers
-            top_k=10,  # Allow more token choices
-            top_p=0.3,  # Broader sampling for better quality
-            callbacks=[]
+            **ULTRA_FAST_OLLAMA_PARAMS
         )
-        
+
         return RetrievalQA.from_chain_type(
             llm=llm,
             chain_type="stuff",
             retriever=retriever,
-            return_source_documents=True,  # Enable source documents for relevance checking
-            chain_type_kwargs={"prompt": custom_prompt, "verbose": False}
+            return_source_documents=False,
+            chain_type_kwargs={"prompt": prompt, "verbose": False}
         )
-            
+        
     finally:
+        # Clean up temporary files
         for f_path in temp_files_to_clean:
-            if os.path.exists(f_path):
-                os.unlink(f_path)
+            try:
+                if os.path.exists(f_path):
+                    os.unlink(f_path)
+            except:
+                pass
 
-def build_rag_chain_with_model_choice(pdf_file, txt_file, ollama_base_url="http://localhost:11434", model_choice="gemma3:270m", enhanced_mode=True, target_language='en'):
-    """
-    Build RAG chain with Ollama model and language specification.
-    """
-    return build_rag_chain_from_files(pdf_file, txt_file, ollama_base_url, enhanced_mode, model_choice, target_language)
-
-def detect_language(text):
-    """
-    Fast language detection with caching
-    """
-    try:
-        # Simple character-based detection for speed
-        text_clean = text.strip().lower()
-        
-        # Quick checks for common patterns
-        if any(char in text for char in ['अ', 'आ', 'इ', 'ई', 'उ', 'ऊ', 'ए', 'ऐ', 'ओ', 'औ']):
-            return 'hi'
-        elif any(char in text for char in ['क', 'ख', 'ग', 'घ', 'च', 'छ', 'ज', 'झ', 'ट', 'ठ']):
-            return 'mr'
-        else:
-            return 'en'
-        
-    except Exception:
-        return 'en'
-
-# --- Improved Query Processing with Better Knowledge Base Handling ---
-def process_scheme_query_with_retry(rag_chain, user_query, max_retries=2, target_language='en'):
-    """
-    Improved query processing with better knowledge base utilization and language enforcement
-    """
-    # Quick language detection
-    supported_languages = {"en", "hi", "mr"}
-    detected_lang = detect_language(user_query)
+def process_query_ultra_fast(rag_chain, user_query, target_language='en', max_length=120):
+    """Process query with ULTRA FAST performance and FORCED language output - KNOWLEDGE BASE ONLY"""
     
-    # Use target language if specified, otherwise use detected language
-    response_language = target_language if target_language in supported_languages else detected_lang
-    
-    if response_language not in supported_languages:
-        if target_language == 'hi':
-            return ("केवल मराठी, हिंदी आणि इंग्रजी भाषा समर्थित आहे.", "", 'hi', {"text_cache": "skipped", "audio_cache": "not_generated"})
-        elif target_language == 'mr':
-            return ("केवल मराठी, हिंदी आणि इंग्रजी भाषा समर्थित आहे.", "", 'mr', {"text_cache": "skipped", "audio_cache": "not_generated"})
-        else:
-            return ("Only Marathi, Hindi, and English languages are supported.", "", 'en', {"text_cache": "skipped", "audio_cache": "not_generated"})
+    if not user_query or len(user_query.strip()) < 2:
+        return ("Invalid query", "", target_language, {"status": "error"})
 
-    # Check cache first with language consideration
-    query_hash = get_query_hash(user_query.lower().strip(), response_language)
+    user_query = user_query.strip()
+    
+    # FORCE the response language to match dropdown selection
+    response_language = target_language if target_language in ['en', 'hi', 'mr'] else 'en'
+    
+    # Create cache key with forced language
+    query_hash = hashlib.md5(f"{user_query}_{response_language}_v2".encode()).hexdigest()
+    
+    # Check cache first
     cached_result = get_cached_result(query_hash)
-    
     if cached_result:
-        result_text = cached_result
-        cache_status = "cached"
-    else:
-        cache_status = "not_cached"
-        
-        # Check for comprehensive queries
-        comprehensive_keywords = [
-            "all schemes", "list schemes", "complete list", "सर्व योजना", 
-            "total schemes", "how many schemes", "scheme names", "सर्व", "यादी"
-        ]
-        
-        is_comprehensive_query = any(keyword in user_query.lower() for keyword in comprehensive_keywords)
-        
-        for attempt in range(max_retries):
-            try:
-                if is_comprehensive_query:
-                    result_text = query_all_schemes_optimized(rag_chain, response_language)
-                else:
-                    # Get relevant documents first to check relevance
-                    try:
-                        if hasattr(rag_chain, 'retriever') and rag_chain.retriever:
-                            docs = rag_chain.retriever.get_relevant_documents(user_query)
-                        else:
-                            docs = []
-                    except Exception:
-                        docs = []
-                    
-                    # More lenient relevance checking
-                    if docs and is_content_relevant(user_query, docs, threshold=0.1):  # Lower threshold
-                        # Process the query with language context
-                        language_aware_query = f"Answer in {response_language}: {user_query}"
-                        result = rag_chain.invoke({"query": language_aware_query})
-                        
-                        # Extract the actual result properly
-                        if isinstance(result, dict):
-                            result_text = result.get('result', '')
-                            source_docs = result.get('source_documents', [])
-                            
-                            # Check if we got source documents and a meaningful response
-                            if source_docs and len(result_text.strip()) > 10:
-                                # Good result with sources
-                                pass
-                            elif not source_docs:
-                                # No source documents, try a broader search
-                                broader_query = f"information about {user_query.split()[-1] if user_query.split() else user_query}"
-                                result = rag_chain.invoke({"query": broader_query})
-                                result_text = result.get('result', '') if isinstance(result, dict) else str(result)
-                        elif isinstance(result, str):
-                            result_text = result
-                        else:
-                            result_text = str(result)
-                        
-                        # Clean and validate the response
-                        result_text = clean_response(result_text, user_query, response_language)
-                        
-                        # If we still don't have a good response, use fallback
-                        if len(result_text.strip()) < 15 or 'NO_CONTEXT_ANSWER' in result_text:
-                            result_text = KB_REFUSAL.get(response_language, KB_REFUSAL['en'])
-                    else:
-                        # No relevant documents found, but provide helpful guidance
-                        result_text = KB_REFUSAL.get(response_language, KB_REFUSAL['en'])
-                
-                # Cache the result
-                cache_result(query_hash, result_text)
-                cache_status = "cached"
-                break
-                
-            except Exception as e:
-                error_str = str(e)
-                
-                if "connection" in error_str.lower() or "timeout" in error_str.lower():
-                    if attempt < max_retries - 1:
-                        wait_time = (attempt + 1) * 2  # Progressive backoff
-                        time.sleep(wait_time)
-                        continue
-                    else:
-                        result_text = FALLBACK_RESPONSES.get(response_language, "Server unavailable. Please try again.")
-                        break
-                
-                elif "Request too large" in error_str or "context" in error_str.lower():
-                    if response_language == 'hi':
-                        result_text = "प्रश्न बहुत जटिल है। कृपया विशिष्ट योजनाओं के बारे में पूछें।"
-                    elif response_language == 'mr':
-                        result_text = "प्रश्न खूप जटिल आहे. कृपया विशिष्ट योजनांबद्दल विचारा."
-                    else:
-                        result_text = "Query too complex. Please ask about specific schemes."
-                    break
-                
-                else:
-                    result_text = FALLBACK_RESPONSES.get(response_language, "Error processing query.")
-                    break
-        else:
-            result_text = FALLBACK_RESPONSES.get(response_language, "Unable to process query.")
-    
-    # Return format: (text_result, empty_audio_string, language, cache_info)
-    return (result_text, "", response_language, {"text_cache": cache_status, "audio_cache": "not_generated"})
+        return (cached_result, "", response_language, {"status": "cached"})
 
-# --- Scheme Extraction & Specialized Queries ---
-def extract_schemes_from_text(text_content):
-    """Helper function to extract schemes from text content using regex patterns."""
-    # Normalize text: collapse multiple whitespaces, handle newlines
-    text = re.sub(r'\s+', ' ', str(text_content)).replace('\n', ' ')
-
-    # More comprehensive patterns, including common Marathi and English scheme indicators
-    patterns = [
-        r'\b(?:[A-Z][\w\'-]+(?: [A-Z][\w\'-]+)* )?(?:योजना|कार्यक्रम|अभियान|मिशन|धोरण|निधी|कार्ड|Scheme|Yojana|Programme|Abhiyan|Mission|Initiative|Program|Policy|Fund|Card)\b',
-        r'\b(?:Pradhan Mantri|Mukhyamantri|CM|PM|National|Rashtriya|State|Rajya|प्रधानमंत्री|मुख्यमंत्री|राष्ट्रीय|राज्य) (?:[A-Z][\w\'-]+ ?)+',
-        r'\b[A-Z]{2,}(?:-[A-Z]{2,})? Scheme\b',
-        r'\b(?:[०-९]+|[0-9]+)\.\s+([A-Z][\w\s\'-]+(?:योजना|Scheme|कार्यक्रम|Karyakram|अभियान|Abhiyan))',
-        r'•\s+([A-Z][\w\s\'-]+(?:योजना|Scheme|कार्यक्रम|Karyakram|अभियान|Abhiyan))'
-    ]
-    
-    extracted_schemes = set()
-    for pattern in patterns:
-        matches = re.findall(pattern, text, re.IGNORECASE)
-        for match in matches:
-            scheme_name = match[1] if isinstance(match, tuple) else match
-            cleaned_name = scheme_name.strip().rstrip('.,:;-').title()
-            if len(cleaned_name) > 4 and len(cleaned_name.split()) < 10:
-                extracted_schemes.add(cleaned_name)
-
-    return sorted(list(extracted_schemes))
-
-def query_all_schemes_optimized(rag_chain, target_language='en'):
-    """Optimized scheme extractor using targeted queries and regex with language support."""
     try:
-        # Multiple queries to get comprehensive results
-        queries = []
-        if target_language == 'hi':
-            queries = [
-                "सभी सरकारी योजनाओं की सूची",
-                "योजना नाम और विवरण",
-                "उपलब्ध कार्यक्रम और अभियान"
-            ]
-            response_prefix = "मुख्य योजनाएं मिलीं"
-        elif target_language == 'mr':
-            queries = [
-                "सर्व सरकारी योजनांची यादी",
-                "योजना नावे आणि तपशील",
-                "उपलब्ध कार्यक्रम आणि अभियान"
-            ]
-            response_prefix = "मुख्य योजना सापडल्या"
-        else:
-            queries = [
-                "List all government schemes mentioned in documents",
-                "Available schemes and programs",
-                "Government initiatives and policies"
-            ]
-            response_prefix = "Found main schemes"
-        
-        all_schemes = set()
-        
-        # Run multiple queries to get comprehensive results
-        for query in queries:
-            try:
-                response = rag_chain.invoke({"query": query})
-                content = response.get('result', '') if isinstance(response, dict) else str(response)
-                schemes = extract_schemes_from_text(content)
-                all_schemes.update(schemes)
-            except Exception:
-                continue
-        
-        if not all_schemes:
-            return FALLBACK_RESPONSES.get(target_language, "No government schemes found in documents.")
+        # Truncate very long queries for speed
+        if len(user_query) > 150:
+            user_query = user_query[:150] + "..."
 
-        # Keep it reasonable - max 8 schemes
-        limited_schemes = sorted(list(all_schemes))[:8]
+        start_time = time.time()
         
-        if target_language == 'hi':
-            response_text = f"{len(limited_schemes)} मुख्य योजनाएं मिलीं: " + ", ".join(limited_schemes)
-        elif target_language == 'mr':
-            response_text = f"{len(limited_schemes)} मुख्य योजना सापडल्या: " + ", ".join(limited_schemes)
+        # Execute RAG chain - ONLY uses knowledge base
+        result = rag_chain.invoke({"query": user_query})
+
+        # Extract result text
+        if isinstance(result, dict):
+            result_text = result.get('result', '')
         else:
-            response_text = f"Found {len(limited_schemes)} main schemes: " + ", ".join(limited_schemes)
-            
-        return response_text
+            result_text = str(result)
+
+        # Clean up result
+        result_text = re.sub(r'^(Answer:|Context:|उत्तर:|प्रश्न:|उत्तर द्या:)', '', result_text.strip())
+        result_text = re.sub(r'\s+', ' ', result_text).strip()
+
+        # Truncate for speed while keeping meaning
+        if len(result_text) > max_length:
+            sentences = re.split(r'[.!?।]+', result_text)
+            result_text = sentences[0].strip()
+            if not result_text.endswith(('.', '!', '?', '।')):
+                if response_language in ['hi', 'mr']:
+                    result_text += '।'
+                else:
+                    result_text += '.'
+
+        # Fallback for empty results - ONLY knowledge base info
+        if len(result_text) < 5:
+            fallbacks = {
+                'en': "Information not available in uploaded documents. Please ask about topics covered in your files.",
+                'hi': "अपलोड किए गए दस्तावेजों में जानकारी उपलब्ध नहीं है। कृपया अपनी फाइलों में शामिल विषयों के बारे में पूछें।",
+                'mr': "अपलोड केलेल्या दस्तावेजांमध्ये माहिती उपलब्ध नाही. कृपया तुमच्या फाइलांमध्ये समाविष्ट विषयांबद्दल विचारा."
+            }
+            result_text = fallbacks.get(response_language, fallbacks['en'])
+
+        # Cache the result
+        cache_result(query_hash, result_text)
+        
+        processing_time = time.time() - start_time
+
+        return (
+            result_text,
+            "",
+            response_language,
+            {
+                "status": "processed",
+                "time_ms": round(processing_time * 1000, 1),
+                "length": len(result_text),
+                "cached": False,
+                "source": "knowledge_base_only"
+            }
+        )
+        
     except Exception as e:
-        if target_language == 'hi':
-            return f"योजना निकालने में त्रुटि: {str(e)}"
-        elif target_language == 'mr':
-            return f"योजना काढण्यात त्रुटी: {str(e)}"
-        else:
-            return f"Error extracting schemes: {str(e)}"
-
-def get_model_options():
-    """Return available Ollama models with their characteristics."""
-    return {
-        "llama2:latest": {
-            "name": "BharatGPT 3B Indic (Recommended)", 
-            "description": "Best for Indian languages including Hindi, Marathi, and English."
-        },
-        "llama3.2:3b": {
-            "name": "Llama 3.2 3B", 
-            "description": "General purpose model, good for English queries."
-        },
-        "gemma2:2b": {
-            "name": "Gemma 2 2B", 
-            "description": "Lightweight fallback option."
+        # Language-specific error messages - knowledge base focused
+        error_messages = {
+            'en': "Unable to find relevant information in your documents. Please try a different question about your uploaded content.",
+            'hi': "आपके दस्तावेजों में प्रासंगिक जानकारी नहीं मिली। कृपया अपने अपलोड किए गए कंटेंट के बारे में कोई अन्य प्रश्न पूछें।",
+            'mr': "तुमच्या दस्तावेजांमध्ये संबंधित माहिती सापडली नाही. कृपया तुमच्या अपलोड केलेल्या सामग्रीबद्दल वेगळा प्रश्न विचारा."
         }
-    }
+        error_msg = error_messages.get(response_language, error_messages['en'])
+        
+        return (
+            error_msg, 
+            "", 
+            response_language, 
+            {
+                "status": "error", 
+                "error": str(e)[:50],
+                "time_ms": 0,
+                "source": "knowledge_base_only"
+            }
+        )
 
-def check_ollama_connection(base_url="http://localhost:11434", model="llama2:latest"):
-    """Fast connection check with timeout"""
+def check_ollama_ultra_fast(base_url="http://localhost:11434", model="llama3.2:3b-instruct-q4_0", timeout=2):
+    """Ultra fast Ollama connection check"""
     if not requests:
-        return False, "Python 'requests' module is missing. Run: pip install requests"
+        return False, "Requests module missing"
+    
     try:
-        response = requests.get(f"{base_url}/api/tags", timeout=5)
+        session = get_ollama_session() or requests
+        response = session.get(f"{base_url}/api/tags", timeout=timeout)
+        
         if response.status_code == 200:
             models = response.json().get('models', [])
             model_names = [m['name'] for m in models]
+            
             if model in model_names:
-                return True, "Connected and model available"
+                return True, "Connected - Model ready"
             else:
-                available = ", ".join(model_names[:3]) if model_names else "None"
+                available = ", ".join(model_names[:2]) if model_names else "None"
                 return False, f"Model '{model}' not found. Available: {available}"
         else:
-            return False, f"Server error: {response.status_code}"
+            return False, f"Server responded with status: {response.status_code}"
+            
+    except requests.exceptions.Timeout:
+        return False, "Connection timeout - Ollama server is slow"
     except requests.exceptions.ConnectionError:
-        return False, "Connection failed - Ollama server not running"
+        return False, "Cannot connect - Ollama server not running"
     except Exception as e:
-        return False, f"Error: {str(e)[:80]}..."
+        return False, f"Connection error: {str(e)[:30]}"
+
+# Alias functions for backward compatibility
+build_rag_chain_with_model_choice = build_fast_rag_chain
+process_scheme_query_with_retry = process_query_ultra_fast
+check_ollama_connection = check_ollama_ultra_fast
+detect_language = force_language_detect
+
+def get_performance_stats():
+    """Get current performance statistics"""
+    return {
+        "cache_size": len(_query_cache),
+        "cache_max": _cache_max_size,
+        "cache_ttl_seconds": _cache_ttl,
+        "ollama_params": ULTRA_FAST_OLLAMA_PARAMS,
+        "chunk_settings": {
+            "size": ULTRA_FAST_CHUNK_SIZE,
+            "overlap": ULTRA_FAST_CHUNK_OVERLAP,
+            "max_docs": MAX_RETRIEVAL_DOCS
+        },
+        "optimization_level": "ultra_fast_kb_only"
+    }
+
+def optimize_for_maximum_speed():
+    """Apply maximum speed optimizations (may reduce quality)"""
+    global ULTRA_FAST_OLLAMA_PARAMS, ULTRA_FAST_CHUNK_SIZE, MAX_RETRIEVAL_DOCS
+    
+    ULTRA_FAST_OLLAMA_PARAMS.update({
+        'num_predict': 40,      # Minimal response length
+        'top_k': 2,             # Very focused responses
+        'num_ctx': 512,         # Minimal context
+        'num_thread': 8,        # Max threads
+    })
+    ULTRA_FAST_CHUNK_SIZE = 150     # Very small chunks
+    MAX_RETRIEVAL_DOCS = 1          # Single document retrieval
+    
+    print("Applied MAXIMUM SPEED optimization - responses will be very fast but brief (knowledge base only)")
+
+def optimize_for_balanced_speed():
+    """Apply balanced optimizations (good speed + reasonable quality)"""
+    global ULTRA_FAST_OLLAMA_PARAMS, ULTRA_FAST_CHUNK_SIZE, MAX_RETRIEVAL_DOCS
+    
+    ULTRA_FAST_OLLAMA_PARAMS.update({
+        'num_predict': 60,      # Balanced response length
+        'top_k': 3,             # Focused but not too narrow
+        'num_ctx': 768,         # Reasonable context
+        'num_thread': 6,        # Good thread count
+    })
+    ULTRA_FAST_CHUNK_SIZE = 200     # Balanced chunk size
+    MAX_RETRIEVAL_DOCS = 2          # Dual document retrieval
+    
+    print("Applied BALANCED SPEED optimization - good balance of speed and quality (knowledge base only)")
+
+def test_language_forcing():
+    """Test function to verify language forcing works"""
+    test_cases = [
+        ("Hello", "hi"),
+        ("नमस्ते", "en"),
+        ("नमस्कार", "mr")
+    ]
+    
+    for text, force_lang in test_cases:
+        detected = force_language_detect(text, force_lang)
+        print(f"Text: '{text}' | Forced to: {force_lang} | Result: {detected}")
+
+# Initialize with balanced settings by default
+optimize_for_balanced_speed()

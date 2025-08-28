@@ -116,7 +116,7 @@ const ChatBot = () => {
         },
         body: JSON.stringify({
           input_text: messageText,
-          model: "llama2:latest",
+          model: "llama3.2:3b-instruct-q4_0",
           enhanced_mode: true,
           session_id: `session_${Date.now()}`,
           language: language
